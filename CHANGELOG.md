@@ -7,12 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Opt-in external threat intelligence.** New tool `lookup_threat_intel` (`threat_intel` toolset) looks an IP, domain, file hash or URL up with VirusTotal (default) and, if listed in `WAZUH_THREAT_INTEL_PROVIDERS`, AbuseIPDB, GreyNoise and AlienVault OTX, and combines the answers into `malicious`, `suspicious`, `no_detections` or `inconclusive`. Nothing is ever reported as clean: `no_detections` is qualified, and a provider without data, or one that failed or was rate-limited, gives no verdict. Off and unlisted unless `WAZUH_THREAT_INTEL=true`. Private and reserved IPs, internal names and URLs with credentials are never sent. Answers are cached (`WAZUH_THREAT_INTEL_CACHE_HOURS`, default 24) and each outbound call is audited. See [security analysis](docs/api/security-analysis.md#lookup_threat_intel) and [configuration](docs/configuration.md#external-threat-intelligence).
+- **Completeness notice.** A tool result that is missing parts ends with `[Result completeness: PARTIAL]` and one line per missing part with its cause, so missing data is not read as zero, clean or compliant. A result without the notice was read in full. It is added for:
+  - Indexer searches answered with failed shards or a timed-out search (HTTP 200 with partial hits);
+  - Manager API reads that return `failed_items`, including cached ones;
+  - composite tools that could not read one of their sources;
+  - responses cut to fit `MAX_TOOL_RESPONSE_CHARS`. The notice is sized before the cut, so it is never cut off.
+
+  The `initialize` instructions tell the client model how to read it. See [output handling](docs/api/README.md#output-handling).
+- **SOC prompts:** `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation` and `shift_handover`. Each lists only the steps whose tools the session can call (toolsets, token scope, server version), so a read-only session is never told to run a containment tool; containment is planned for human approval with its verification and undo tool. See [prompts](docs/api/prompts.md).
+- **Analysis rules resource** `wazuh://guide/analysis-rules` (Markdown): evidence, missing data, Wazuh rule levels 0–16 and 5.x severities, verdict vocabulary, and when actions need approval. The SOC prompts embed it.
+- `completion/complete` suggests `ISO27001` for `framework`, `12h` for `time_range`, and `indicator_type` values.
+- **Vulnerability intelligence** (`WAZUH_VULN_INTEL=true`, off by default). The server downloads the CISA Known Exploited Vulnerabilities catalog and the FIRST EPSS daily scores, refreshes them every 24 hours, and looks CVEs up locally, so no CVE id or other data is sent out. Feed URLs can point at an internal mirror or a local file. See [vulnerability intelligence](docs/api/vulnerabilities.md#vulnerability-intelligence).
+  - `get_wazuh_vulnerabilities` and `get_wazuh_critical_vulnerabilities` add `exploit_intel` (KEV entry, EPSS score and percentile, priority `act` / `attend` / `track` / `unknown`) to each record and `group_by: "cve"` group.
+  - New tool `get_vulnerability_priorities` ranks every open CVE in the Indexer, not a top-N sample, by KEV listing and EPSS, with affected agents and packages.
+  - A feed that cannot be downloaded leaves priorities `unknown`, never lower, and adds a completeness notice.
+- New tool `check_vulnerability_pipeline` tells "no vulnerabilities" from "not scanned". It checks, read-only, that the scanner is enabled and writing to the Indexer (4.x `index-status`), that its CVE feed is loaded (5.x node status), recent scanner errors in the Manager log, that the vulnerability index exists, and which active agents have no findings because they have no package inventory (including 4.x agents on a 5.x Manager). It returns a `healthy` / `degraded` / `broken` / `unknown` verdict. See [check_vulnerability_pipeline](docs/api/vulnerabilities.md#check_vulnerability_pipeline).
+- **Unmapped-field notice.** When an Indexer search comes back empty, the server checks the fields it filtered or aggregated on with `_field_caps` (cached for 10 minutes) and adds a completeness notice if a field is not mapped in all or some of the matching indices, or if no index matches the pattern. OpenSearch answers those cases with zero hits, not an error. A field an index's dynamic templates would map when it first arrives (how every Wazuh 5.x index works) is not reported: no document has had it yet, so the empty result is right.
+- New tool `check_index_schema` (`system` toolset) checks every field the alert, vulnerability, inventory, SCA and FIM tools rely on and reports `missing`, `partial`, `conflict` and `not_aggregatable` fields per index family, and `not_seen_yet` for fields the index templates will map once data has them.
+- New tool `get_entity_timeline` (`analysis` toolset): one IP address, agent or user across alerts (4.x) or findings (5.x) in time order. It searches every field that can hold the entity (source, destination, Windows and Office 365 fields on 4.x; ECS source, destination, client, server, user and related fields on 5.x) and returns first and last seen, activity over time, top rules, levels, ATT&CK tactics, the agents, IPs and users seen with it, and the newest events with the entity's role in each. For an agent it adds the Manager's record.
+- New tool `get_attack_chains` (`analysis` toolset) ranks agents, source IPs or users by how far their alerts reach along the MITRE ATT&CK tactics in a window: the tactics in the order first seen, with alert counts, highest level and techniques, and a score of tactic weights plus points for each step further along the matrix. Tactics follow ATT&CK Enterprise v19 (Stealth and Defense Impairment); Wazuh's Defense Evasion counts as Stealth. Weights are set with `WAZUH_ATTACK_TACTIC_WEIGHTS` and `WAZUH_ATTACK_PROGRESSION_WEIGHT`.
+- `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
+- `get_iso27001_alerts` returns `total_alerts_matching`.
+
+### Fixed
+- `perform_risk_assessment` dropped a failed vulnerability, alert or SCA query without a trace, so an Indexer outage produced a lower risk score.
+- `generate_security_report`:
+  - a failed `top_threats` query became `[]`, which reads as "no threats";
+  - a failed compliance section was left out without a trace;
+  - an agent with no SCA results scored `0`;
+  - "No critical issues detected" was reported even when sections had failed;
+  - the agent total was capped at 500.
+- `wazuh_check_agent_isolation` and `wazuh_check_user_status` on Wazuh 4.x answered `false` when the alert history could not be checked; they now answer `null`.
+- `get_agent_configuration` returned `[]` for a group configuration it failed to read.
+- `get_iso27001_alerts` returned a failed alert query as a success result. It now returns an error.
+- `get_iso27001_dashboard` and `get_iso27001_alerts` scored controls from a 500-alert sample without saying so, and the dashboard's vulnerability counts stopped at 500 per agent without saying so. Both are now reported.
+
+See [UPGRADING.md](UPGRADING.md#upgrading-to-the-next-release-unreleased) for the value changes.
+
+## [5.2.4] - 2026-12-19
+
+First release on PyPI. No changes to the server's behaviour or configuration.
+
+### Added
+- **PyPI package.** `pip install wazuh-mcp-server` (or `uvx wazuh-mcp-server`) installs a `wazuh-mcp-server` command; `python -m wazuh_mcp_server` still works. Releases are uploaded by `release.yml` with PyPI trusted publishing.
+
+### Fixed
+- Package metadata: the description no longer mentions the removed SSE transport, the author contact is a working address, and the project links include the docs and changelog.
+- README links are absolute, so they also work on the PyPI project page.
+
+## [5.2.3] - 2026-12-19
+
+The repository moved to `alokemajumder/Wazuh-MCP-Server`, and release images to `ghcr.io/alokemajumder/wazuh-mcp-server`: change the image name when you upgrade ([UPGRADING.md](UPGRADING.md#upgrading-to-523)). No code or configuration changes.
+
+### Changed
+- **Image name.** Release images are pushed to `ghcr.io/alokemajumder/wazuh-mcp-server`. `ghcr.io/gensecaihq/wazuh-mcp-server` stays available and ends at 5.2.2. Links throughout the docs point at the new repository; GitHub redirects the old URLs.
+
+### Added
+- **MCP Registry.** The server is published to [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io) as `io.github.alokemajumder/wazuh-mcp-server`, pointing at the GHCR image. `server.json` describes the package; the image carries the `io.modelcontextprotocol.server.name` label the registry uses to verify ownership; `docker-publish.yml` publishes each release tag after its image is pushed, authenticated with GitHub OIDC.
+- **Scanning:** the project is enrolled in Anthropic OSS Scanner; `.oss-scanner/` holds its build, threat model and report guidelines.
+
 ## [5.2.2] - 2026-12-19
 
 Security release: fixes an unauthenticated denial of service. Upgrade if the server is reachable by untrusted clients. One new optional setting, `MCP_MAX_CONNECTIONS`.
 
 ### Security
-- **Unauthenticated denial of service through slow regular expressions** ([GHSA-cmrq-72r4-6g34](https://github.com/gensecaihq/Wazuh-MCP-Server/security/advisories/GHSA-cmrq-72r4-6g34), reported by [@markeclaudio](https://github.com/markeclaudio)). The request filter's command-injection pattern and the log redaction patterns for URL credentials and bare JWTs took time quadratic in the input. They run on the event loop before authentication, so one long request path or body stalled every request, `/health` included, for seconds to minutes. The patterns are now bounded and run in linear time, log strings are cut to 8192 characters before redaction, and regression tests time each pattern on 200 KB of adversarial input.
+- **Unauthenticated denial of service through slow regular expressions** ([GHSA-cmrq-72r4-6g34](https://github.com/alokemajumder/Wazuh-MCP-Server/security/advisories/GHSA-cmrq-72r4-6g34), reported by [@markeclaudio](https://github.com/markeclaudio)). The request filter's command-injection pattern and the log redaction patterns for URL credentials and bare JWTs took time quadratic in the input. They run on the event loop before authentication, so one long request path or body stalled every request, `/health` included, for seconds to minutes. The patterns are now bounded and run in linear time, log strings are cut to 8192 characters before redaction, and regression tests time each pattern on 200 KB of adversarial input.
 - Limits on unauthenticated and long-lived requests, from the same report: bodies on `/auth/*` and `/oauth/*` are capped at 16 KiB; a request body must arrive within 30 seconds (`408`); open connections are capped by `MCP_MAX_CONNECTIONS` (default 1000); a client may hold at most 10 `GET /mcp` event streams, and a stream closes when its token or session expires; each request in a JSON-RPC batch counts against the rate limit; Dynamic Client Registration bounds the size and type of every field; `X-Correlation-ID` must be a short token.
 
 ## [5.2.1] - 2026-12-19
@@ -26,7 +87,7 @@ Bug fixes; no configuration changes. If you set up active response on 5.x with 5
 
 ## [5.2.0] - 2026-12-18
 
-Wazuh 5.0.0 support; 4.8.0 – 4.14.11 still work. No configuration changes are required. Active response on 5.x is opt-in. Read [UPGRADING.md](https://github.com/gensecaihq/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-520) before upgrading.
+Wazuh 5.0.0 support; 4.8.0 – 4.14.11 still work. No configuration changes are required. Active response on 5.x is opt-in. Read [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-520) before upgrading.
 
 ### Added
 - **Wazuh 5.0 support.** The server reads the Wazuh version from the Manager (`GET /`) and, on 5.x, queries the 5.0 data model: alerts come from the WCS findings (`wazuh-findings-v5*`), and processes, ports, packages, FIM, SCA and the ruleset come from the Indexer's state indices, since 5.0 removed those Manager endpoints. Logs, statistics and manager restart use the `/cluster/{node_id}/*` endpoints. Tools return the same shapes as on 4.x; 5.x rule severities are mapped to 4.x levels so level filters keep their meaning. 5.0 has no API for active response; see the entry below. New `WAZUH_API_VERSION` (`auto`, `4`, `5`) and per-cluster `api_version` skip the detection. Checked against the published 5.0.0 API specification and index templates; the read tools were run against a live 5.0.0-rc3 deployment. Builds on #163 by [@firstof9](https://github.com/firstof9). See [WAZUH_COMPATIBILITY.md](WAZUH_COMPATIBILITY.md#wazuh-5x).
@@ -58,7 +119,7 @@ Wazuh 4.14.11 support. No configuration changes.
 
 ## [5.1.0] - 2026-12-02
 
-Fixes for event search and standalone Managers, aggregated vulnerability results, and access limits for the operational endpoints. One default changes: the API docs are off in production. Read [UPGRADING.md](https://github.com/gensecaihq/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-510) before upgrading.
+Fixes for event search and standalone Managers, aggregated vulnerability results, and access limits for the operational endpoints. One default changes: the API docs are off in production. Read [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-510) before upgrading.
 
 ### Security
 - **Operational endpoints can be limited to monitoring hosts** (#141). `/health`, `/ready`, `/metrics` and the API docs are unauthenticated, and `/ready` and `/metrics` disclose the authentication mode, cluster IDs, session counts, Manager errors and per-tool usage to anything that reaches the port, including hosts that bypass the reverse proxy. New `OPS_ALLOWED_IPS` (IPs/CIDRs, validated at startup; a value that lists nothing is refused rather than treated as unset) limits them to the listed clients by connection address, never by forwarded headers; refused requests get the same `404` as an unknown path, and `/health` always answers loopback so the container healthcheck keeps working. Unset, nothing changes, and the server logs a warning in production.
@@ -80,7 +141,7 @@ Fixes for event search and standalone Managers, aggregated vulnerability results
 
 ## [5.0.0] - 2026-09-24
 
-Security and correctness release. Several defaults change and can stop an existing 4.x deployment from working until you act: the Manager certificate is verified, OAuth requires sign-in, write tools need `confirm=true` in production, bearer tokens must be re-minted once, and startup refuses invalid settings. Read [UPGRADING.md](https://github.com/gensecaihq/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-500) before upgrading.
+Security and correctness release. Several defaults change and can stop an existing 4.x deployment from working until you act: the Manager certificate is verified, OAuth requires sign-in, write tools need `confirm=true` in production, bearer tokens must be re-minted once, and startup refuses invalid settings. Read [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-500) before upgrading.
 
 ### Security
 - **Manager TLS is verified by default** (#127): `WAZUH_ALLOW_SELF_SIGNED` defaults to `false`; earlier versions sent the Manager API password without verifying the certificate, even with `WAZUH_VERIFY_SSL=true`. New `WAZUH_CA_BUNDLE` (and per-cluster `ca_bundle`) for private CAs, checked at startup and passed to httpx as an SSL context. TLS failures now say why and how to fix them instead of "Cannot connect". Stock self-signed Manager certificates need reissuing or an explicit opt-out; see UPGRADING.md.

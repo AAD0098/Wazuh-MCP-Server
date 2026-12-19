@@ -6,17 +6,19 @@
 
 Let your Agents or an MCP client — Claude, Open WebUI backed by a local model, or any client that speaks Streamable HTTP — query alerts, agents, vulnerabilities and compliance data, and dispatch active responses, with scope-based access control and audit logging.
 
-[![CI](https://github.com/gensecaihq/Wazuh-MCP-Server/actions/workflows/ci.yml/badge.svg)](https://github.com/gensecaihq/Wazuh-MCP-Server/actions/workflows/ci.yml)
-[![Security Audit](https://github.com/gensecaihq/Wazuh-MCP-Server/actions/workflows/security.yml/badge.svg)](https://github.com/gensecaihq/Wazuh-MCP-Server/actions/workflows/security.yml)
-[![Release](https://img.shields.io/github/v/release/gensecaihq/Wazuh-MCP-Server?color=2ea44f&label=release)](https://github.com/gensecaihq/Wazuh-MCP-Server/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/alokemajumder/Wazuh-MCP-Server/actions/workflows/ci.yml/badge.svg)](https://github.com/alokemajumder/Wazuh-MCP-Server/actions/workflows/ci.yml)
+[![Security Audit](https://github.com/alokemajumder/Wazuh-MCP-Server/actions/workflows/security.yml/badge.svg)](https://github.com/alokemajumder/Wazuh-MCP-Server/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/alokemajumder/Wazuh-MCP-Server?color=2ea44f&label=release)](https://github.com/alokemajumder/Wazuh-MCP-Server/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/LICENSE)
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-6E56CF)](https://modelcontextprotocol.io/specification/2026-07-28)
-[![Wazuh 4.8.0–4.14.11 | 5.0.0](https://img.shields.io/badge/Wazuh-4.8.0–4.14.11%20%7C%205.0.0-005792?logo=wazuh&logoColor=white)](WAZUH_COMPATIBILITY.md)
-[![GHCR image](https://img.shields.io/badge/ghcr.io-image-2496ED?logo=docker&logoColor=white)](https://github.com/gensecaihq/Wazuh-MCP-Server/pkgs/container/wazuh-mcp-server)
+[![Wazuh 4.8.0–4.14.11 | 5.0.0](https://img.shields.io/badge/Wazuh-4.8.0–4.14.11%20%7C%205.0.0-005792?logo=wazuh&logoColor=white)](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/WAZUH_COMPATIBILITY.md)
+[![GHCR image](https://img.shields.io/badge/ghcr.io-image-2496ED?logo=docker&logoColor=white)](https://github.com/alokemajumder/Wazuh-MCP-Server/pkgs/container/wazuh-mcp-server)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.alokemajumder%2Fwazuh--mcp--server-6E56CF)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.alokemajumder/wazuh-mcp-server)
+[![Glama](https://glama.ai/mcp/servers/alokemajumder/Wazuh-MCP-Server/badges/score.svg)](https://glama.ai/mcp/servers/alokemajumder/Wazuh-MCP-Server)
 
-[Quick Start](#quick-start) · [Clients](#connecting-clients) · [Tools](#tools) · [Security](#security-model) · [Configuration](#configuration) · [Docs](#documentation) · [Changelog](CHANGELOG.md) · [Upgrading](UPGRADING.md)
+[Website](https://wazuhmcp.alokemajumder.com) · [Quick Start](#quick-start) · [Clients](#connecting-clients) · [Tools](#tools) · [Security](#security-model) · [Configuration](#configuration) · [Docs](#documentation) · [Changelog](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/CHANGELOG.md) · [Upgrading](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md)
 
 </div>
 
@@ -24,22 +26,23 @@ Let your Agents or an MCP client — Claude, Open WebUI backed by a local model,
 
 ## Overview
 
-- **56 tools** in 8 toolsets: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 5 guided prompts, 6 resources and 3 resource templates.
+- **62 tools** in 8 toolsets: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 10 guided prompts (including SOC workflows for alert triage, incident response, brute force, IOC investigation and shift handover), 7 resources and 3 resource templates.
+- **Vulnerability priority:** optional CISA KEV and FIRST EPSS data on every vulnerability result, and `get_vulnerability_priorities`, which ranks every open CVE by exploitation evidence instead of CVSS alone. The feeds are downloaded whole once a day (or read from a local mirror), so CVE lookups stay on the server.
 - **Read-only by default.** The 14 state-changing tools require the `wazuh:write` scope, which is never granted implicitly.
 - **MCP transport:** Streamable HTTP at `/mcp`. Serves protocol revision 2026-07-28 (stateless requests) and the `initialize` handshake for 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. The legacy HTTP+SSE endpoint `/sse` returns `410 Gone`.
 - **Authentication:** bearer tokens minted from an API key; OAuth 2.0 (authorization code + PKCE) with sign-in by API key or at an OpenID Connect provider (Entra ID, Google Workspace, Okta, Keycloak); or no auth for local development.
 - **Deployment:** Docker Compose or a published multi-arch image; optional Redis for multi-instance sessions; optional multi-cluster routing.
-- **Local models:** a vLLM + Open WebUI stack (`compose.local-llm.yml`) and toolset filtering for small models. The only tool that calls a service outside your Wazuh deployment is the optional `search_external_context` (You.com), which can be disabled on its own.
+- **Local models:** a vLLM + Open WebUI stack (`compose.local-llm.yml`) and toolset filtering for small models. Nothing leaves your network by default. Two opt-in features reach outside it: `search_external_context` sends its query to You.com, and vulnerability intelligence (`WAZUH_VULN_INTEL=true`) downloads the public CISA KEV and FIRST EPSS files without sending anything about your environment.
 
 ### Wazuh compatibility
 
 | Wazuh version | Status |
 |---|---|
 | 4.8.0 – 4.14.11 | Supported. Alert, vulnerability and alert-backed compliance tools need the Wazuh Indexer |
-| 5.0.0 | Supported. The version is detected from the Manager. Most tools need the Wazuh Indexer. 5.0 has no active-response API: the action tools request responses through Indexer monitors you set up, and are refused until you do ([details](WAZUH_COMPATIBILITY.md#wazuh-5x)) |
+| 5.0.0 | Supported. The version is detected from the Manager. Most tools need the Wazuh Indexer. 5.0 has no active-response API: the action tools request responses through Indexer monitors you set up, and are refused until you do ([details](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/WAZUH_COMPATIBILITY.md#wazuh-5x)) |
 | 4.7 and earlier | Not supported |
 
-What was checked, differences between versions, and the API permissions needed: [WAZUH_COMPATIBILITY.md](WAZUH_COMPATIBILITY.md).
+What was checked, differences between versions, and the API permissions needed: [WAZUH_COMPATIBILITY.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/WAZUH_COMPATIBILITY.md).
 
 ---
 
@@ -48,7 +51,7 @@ What was checked, differences between versions, and the API permissions needed: 
 Requires Docker with Compose v2, Wazuh 4.8.0 – 4.14.11 or 5.0.0, and a Manager API user.
 
 ```bash
-git clone https://github.com/gensecaihq/Wazuh-MCP-Server.git
+git clone https://github.com/alokemajumder/Wazuh-MCP-Server.git
 cd Wazuh-MCP-Server
 cp .env.example .env
 ```
@@ -66,7 +69,7 @@ WAZUH_INDEXER_USER=your-indexer-user
 WAZUH_INDEXER_PASS=your-indexer-password
 ```
 
-The Manager's TLS certificate is verified. A stock Wazuh install uses a self-signed API certificate that cannot pass verification, so either reissue it for your host and set `WAZUH_CA_BUNDLE`, or, for a first test, add `WAZUH_ALLOW_SELF_SIGNED=true` (connects without verification; logged at startup). Details: [Manager TLS](docs/configuration.md#manager-tls).
+The Manager's TLS certificate is verified. A stock Wazuh install uses a self-signed API certificate that cannot pass verification, so either reissue it for your host and set `WAZUH_CA_BUNDLE`, or, for a first test, add `WAZUH_ALLOW_SELF_SIGNED=true` (connects without verification; logged at startup). Details: [Manager TLS](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/configuration.md#manager-tls).
 
 Generate the signing secret and an API key. `compose.yml` runs the server with `ENVIRONMENT=production`, which refuses to start without `AUTH_SECRET_KEY`:
 
@@ -101,15 +104,15 @@ Compose publishes the port on `127.0.0.1` only. The server speaks plain HTTP; pu
 Multi-arch images (amd64, arm64) are published to GitHub Container Registry and can be pulled without logging in:
 
 ```bash
-docker pull ghcr.io/gensecaihq/wazuh-mcp-server:latest   # tracks main
-docker pull ghcr.io/gensecaihq/wazuh-mcp-server:5.2.2    # latest tagged release
+docker pull ghcr.io/alokemajumder/wazuh-mcp-server:latest   # tracks main
+docker pull ghcr.io/alokemajumder/wazuh-mcp-server:5.2.4    # latest tagged release
 ```
 
-`latest` is built from `main` and may include changes listed under *Unreleased* in the [changelog](CHANGELOG.md). Release images are tagged `5.2.2`, `5.2` and `v5.2.2` (4.3.0 and earlier have no `v`-prefixed tag). Upgrading from 4.x: read [UPGRADING.md](UPGRADING.md) first.
+`latest` is built from `main` and may include changes listed under *Unreleased* in the [changelog](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/CHANGELOG.md). Release images are tagged `5.2.4`, `5.2` and `v5.2.4` (4.3.0 and earlier have no `v`-prefixed tag). Upgrading from 4.x: read [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md) first.
 
 ```bash
 docker run -d --name wazuh-mcp-server --env-file .env -e MCP_HOST=0.0.0.0 -e ENVIRONMENT=production \
-  -p 127.0.0.1:3000:3000 ghcr.io/gensecaihq/wazuh-mcp-server:latest
+  -p 127.0.0.1:3000:3000 ghcr.io/alokemajumder/wazuh-mcp-server:latest
 ```
 
 `MCP_HOST=0.0.0.0` is required inside a container because `.env.example` sets `MCP_HOST=127.0.0.1` for bare-metal installs. `-e` wins over `--env-file`, so `ENVIRONMENT=production` holds even if your `.env` sets another value.
@@ -127,7 +130,7 @@ All clients use the Streamable HTTP endpoint `https://<your-host>/mcp`.
 
 In OAuth mode, set `OAUTH_ISSUER_URL` to the server's public HTTPS URL (otherwise it is derived from each request, which behind a proxy may not be the public URL). Dynamic Client Registration (`/oauth/register`) is off unless `OAUTH_ENABLE_DCR=true`, and cannot be combined with `OAUTH_IDP_ISSUER`.
 
-Guides: [Claude Integration](docs/CLAUDE_INTEGRATION.md) · [Local LLMs](docs/LOCAL_LLM.md)
+Guides: [Claude Integration](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/CLAUDE_INTEGRATION.md) · [Local LLMs](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/LOCAL_LLM.md)
 
 ---
 
@@ -145,36 +148,44 @@ docker compose -f compose.yml -f compose.local-llm.yml up -d
 
 This adds vLLM (default model Qwen3.6-35B-A3B FP8, about 42 GB of VRAM on one NVIDIA GPU; not published on a host port) and Open WebUI on `127.0.0.1:8080`. In Open WebUI's admin settings, add an MCP (Streamable HTTP) tool server at `http://wazuh-main-server:3000/mcp` with a bearer token.
 
-For smaller models, expose fewer tools with `WAZUH_TOOLSETS` / `WAZUH_DISABLED_TOOLS`, and check tool selection before rollout with `evals/tool_selection.py` (26 SOC scenarios, including two prompt-injection cases, against any OpenAI-compatible endpoint; no tools are executed). Model sizing, Ollama and LiteLLM are covered in the [Local LLM Guide](docs/LOCAL_LLM.md).
+For smaller models, expose fewer tools with `WAZUH_TOOLSETS` / `WAZUH_DISABLED_TOOLS`, and check tool selection before rollout with `evals/tool_selection.py` (26 SOC scenarios, including two prompt-injection cases, against any OpenAI-compatible endpoint; no tools are executed). Model sizing, Ollama and LiteLLM are covered in the [Local LLM Guide](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/LOCAL_LLM.md).
 
 ---
 
 ## Tools
 
-56 tools, grouped into toolsets that can be enabled with `WAZUH_TOOLSETS` (comma-separated; default all). **R** = `wazuh:read`, **W** = `wazuh:write`.
+57 tools, grouped into toolsets that can be enabled with `WAZUH_TOOLSETS` (comma-separated; default all). **R** = `wazuh:read`, **W** = `wazuh:write`.
+56 tools (57 with `WAZUH_THREAT_INTEL=true`), grouped into toolsets that can be enabled with `WAZUH_TOOLSETS` (comma-separated; default all). **R** = `wazuh:read`, **W** = `wazuh:write`.
 
 | Toolset | Count | Tools |
 |---------|-------|-------|
 | `alerts` | 5 R | `get_wazuh_alerts`, `get_wazuh_alert_summary`, `get_alerts_aggregated`, `analyze_alert_patterns`, `search_security_events` |
 | `agents` | 7 R | `get_wazuh_agents`, `get_wazuh_running_agents`, `check_agent_health`, `get_agent_processes`, `get_agent_ports`, `get_agent_packages`, `get_agent_configuration` |
-| `vulnerabilities` | 3 R | `get_wazuh_vulnerabilities`, `get_wazuh_critical_vulnerabilities`, `get_wazuh_vulnerability_summary` |
+| `vulnerabilities` | 4 R | `get_wazuh_vulnerabilities`, `get_wazuh_critical_vulnerabilities`, `get_wazuh_vulnerability_summary`, `get_vulnerability_priorities` — CISA KEV / FIRST EPSS ranking, off unless `WAZUH_VULN_INTEL=true` |
+| `vulnerabilities` | 4 R | `get_wazuh_vulnerabilities`, `get_wazuh_critical_vulnerabilities`, `get_wazuh_vulnerability_summary`, `check_vulnerability_pipeline` — tells "no vulnerabilities" from "not scanned" |
 | `analysis` | 5 R | `analyze_security_threat`, `check_ioc_reputation`, `perform_risk_assessment`, `get_top_security_threats`, `generate_security_report` |
+| `vulnerabilities` | 3 R | `get_wazuh_vulnerabilities`, `get_wazuh_critical_vulnerabilities`, `get_wazuh_vulnerability_summary` |
+| `analysis` | 6 R | `analyze_security_threat`, `get_entity_timeline` (one IP, agent or user in time order), `check_ioc_reputation`, `perform_risk_assessment`, `get_top_security_threats`, `generate_security_report` |
+| `analysis` | 6 R | `analyze_security_threat`, `get_attack_chains` (ATT&CK tactic progression per agent, IP or user), `check_ioc_reputation`, `perform_risk_assessment`, `get_top_security_threats`, `generate_security_report` |
 | `web_search` | 1 R | `search_external_context` — You.com web search; returns a "not enabled" result unless `YDC_API_KEY` is set |
+| `threat_intel` | 1 R | `lookup_threat_intel` — looks an IP, domain, hash or URL up with VirusTotal (default), and optionally AbuseIPDB, GreyNoise and AlienVault OTX. Listed only when `WAZUH_THREAT_INTEL=true`; private IPs and internal names are never sent |
 | `compliance` | 6 R | `run_compliance_check` (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO27001), `get_iso27001_dashboard`, `get_iso27001_control_detail`, `get_iso27001_gap_analysis`, `get_iso27001_alerts`, `get_sca_policy_checks` |
-| `system` | 10 R | `get_wazuh_statistics`, `get_wazuh_weekly_stats`, `get_wazuh_cluster_health`, `get_wazuh_cluster_nodes`, `get_wazuh_rules_summary`, `get_wazuh_remoted_stats`, `get_wazuh_log_collector_stats`, `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs`, `validate_wazuh_connection` |
+| `system` | 11 R | `get_wazuh_statistics`, `get_wazuh_weekly_stats`, `get_wazuh_cluster_health`, `get_wazuh_cluster_nodes`, `get_wazuh_rules_summary`, `get_wazuh_remoted_stats`, `get_wazuh_log_collector_stats`, `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs`, `validate_wazuh_connection`, `check_index_schema` — Indexer fields the tools depend on |
 | `response` — containment | 9 W | `wazuh_block_ip`, `wazuh_isolate_host`, `wazuh_kill_process`, `wazuh_disable_user`, `wazuh_quarantine_file`, `wazuh_firewall_drop`, `wazuh_host_deny`, `wazuh_active_response`, `wazuh_restart` |
 | `response` — rollback | 5 W | `wazuh_unisolate_host`, `wazuh_enable_user`, `wazuh_restore_file`, `wazuh_firewall_allow`, `wazuh_host_allow` |
 | `response` — verification | 5 R | `wazuh_check_blocked_ip`, `wazuh_check_agent_isolation`, `wazuh_check_process`, `wazuh_check_user_status`, `wazuh_check_file_quarantine` |
 
-- Totals: 42 read tools, 14 write tools. Tokens without `wazuh:write` do not see the write tools in `tools/list`.
+- Totals: 43 read tools, 14 write tools. Tokens without `wazuh:write` do not see the write tools in `tools/list`.
+- In multi-cluster mode a 58th tool, `list_wazuh_clusters` (`system`, read), is added and every tool accepts an optional `cluster_id`.
+- Totals: 42 read tools (43 with threat intel on), 14 write tools. Tokens without `wazuh:write` do not see the write tools in `tools/list`.
 - In multi-cluster mode a 57th tool, `list_wazuh_clusters` (`system`, read), is added and every tool accepts an optional `cluster_id`.
 - `WAZUH_DISABLED_TOOLS` hides individual tools. Hidden tools are removed from `tools/list` and refused by `tools/call`; unknown toolset or tool names stop the server at startup.
 - Every tool carries MCP annotations derived from its scope: read tools are `readOnlyHint: true`; containment tools are `destructiveHint: true`; rollback tools are `destructiveHint: false`; only `search_external_context` is `openWorldHint: true`.
 - Input schemas are closed (`additionalProperties: false`); undeclared arguments are refused.
 - Timestamp filters accept ISO 8601 or OpenSearch date math (`now-24h`).
-- Prompts: `security_investigation`, `threat_hunt`, `compliance_audit`, `vulnerability_assessment`, `iso27001_assessment`.
+- Prompts: `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation`, `shift_handover`, `security_investigation`, `threat_hunt`, `compliance_audit`, `vulnerability_assessment`, `iso27001_assessment`. The first five list only the steps whose tools the session can call and attach the analysis rules (`wazuh://guide/analysis-rules`). See [prompts](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/api/prompts.md).
 
-Per-tool parameters: [API documentation](docs/api/).
+Per-tool parameters: [API documentation](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/api/).
 
 ### Active response behaviour
 
@@ -197,11 +208,11 @@ Per-tool parameters: [API documentation](docs/api/).
 | **Redaction** | Credentials and tokens are redacted from tool output in every response format, and from server logs. |
 | **Input validation** | Typed validation of agent IDs, IPs, paths and command names; Indexer queries are built as Query DSL, not by string interpolation. |
 | **Rate limiting** | Sliding window, default 100 requests per 60 s (`RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW`): per principal and client IP on `/mcp` and `/`, per client IP on other endpoints except the probe endpoints (`/health`, `/ready`, `/metrics`). Failed authentication is rate limited by client IP. Set `TRUSTED_PROXIES` when running behind a proxy. |
-| **Resource bounds** | Circuit breaker on Wazuh calls: opens after 5 consecutive failures, retries after 60 s. Oversized tool results are truncated with a note (`MAX_TOOL_RESPONSE_CHARS`). `limit` on `get_wazuh_alerts` and `search_security_events` is capped at `MAX_ALERTS_PER_QUERY` (default 1000). The in-memory session store is capped at `MAX_SESSIONS` (1000) and `MAX_SESSIONS_PER_PRINCIPAL` (100), and stored client metadata is truncated. |
+| **Resource bounds** | Circuit breaker on Wazuh calls: opens after 5 consecutive failures, retries after 60 s. Oversized tool results are truncated with a note (`MAX_TOOL_RESPONSE_CHARS`). A result that is missing parts (failed Indexer shards, an unreadable source) says which parts and why instead of reading as "nothing found". `limit` on `get_wazuh_alerts` and `search_security_events` is capped at `MAX_ALERTS_PER_QUERY` (default 1000). The in-memory session store is capped at `MAX_SESSIONS` (1000) and `MAX_SESSIONS_PER_PRINCIPAL` (100), and stored client metadata is truncated. |
 | **Operational endpoints** | `/health`, `/ready`, `/metrics` and the API docs can be limited to monitoring hosts (`OPS_ALLOWED_IPS`, checked against the connection address, not forwarded headers); the API docs are off in production unless `API_DOCS_ENABLED=true`. |
 | **Container** | Runs as UID 1000; `compose.yml` sets a read-only root filesystem, `cap_drop: ALL` and `no-new-privileges`. The runtime image does not include pip. |
 
-There is no built-in TLS listener; terminate TLS at a reverse proxy or load balancer. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+There is no built-in TLS listener; terminate TLS at a reverse proxy or load balancer. Report vulnerabilities as described in [SECURITY.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/SECURITY.md).
 
 ---
 
@@ -213,7 +224,7 @@ All settings are environment variables (usually via `.env`). The ones most deplo
 |----------|---------|---------|
 | `WAZUH_HOST`, `WAZUH_USER`, `WAZUH_PASS` | — | Manager API connection (required) |
 | `WAZUH_PORT` | `55000` | Manager API port |
-| `WAZUH_CA_BUNDLE` | — | CA PEM used instead of the system store to verify the Manager and Indexer; see [Manager TLS](docs/configuration.md#manager-tls) |
+| `WAZUH_CA_BUNDLE` | — | CA PEM used instead of the system store to verify the Manager and Indexer; see [Manager TLS](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/configuration.md#manager-tls) |
 | `WAZUH_ALLOW_SELF_SIGNED` | `false` | `true` connects to the Manager without certificate verification (logged at startup) |
 | `WAZUH_INDEXER_HOST`, `WAZUH_INDEXER_USER`, `WAZUH_INDEXER_PASS` | — | Indexer connection; an `http://` host prefix selects plain HTTP |
 | `WAZUH_INDEXER_PORT` | `9200` | Indexer port |
@@ -234,8 +245,19 @@ All settings are environment variables (usually via `.env`). The ones most deplo
 | `WAZUH_CLUSTERS_FILE` | `./config/clusters.json` | Multi-cluster topology; single-cluster mode when absent |
 | `RESPONSE_FORMAT` | `json` | `gcf` encodes alert, event and vulnerability collections in the compact GCF format (lossless; falls back to JSON if the encoder is unavailable) |
 | `YDC_API_KEY` | — | Enables `search_external_context` |
+| `WAZUH_THREAT_INTEL` | `false` | Lists `lookup_threat_intel`; then `VIRUSTOTAL_API_KEY` is required (see [configuration](docs/configuration.md#external-threat-intelligence)) |
 
-Complete reference, including OAuth TTLs, rate limits, sessions and active-response settings: [Configuration Guide](docs/configuration.md). Multi-cluster setup: [Multi-Cluster Guide](docs/MULTI_CLUSTER.md) and [`config/clusters.json.example`](config/clusters.json.example).
+Complete reference, including OAuth TTLs, rate limits, sessions and active-response settings: [Configuration Guide](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/configuration.md). Multi-cluster setup: [Multi-Cluster Guide](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/MULTI_CLUSTER.md) and [`config/clusters.json.example`](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/config/clusters.json.example).
+
+### From PyPI
+
+```bash
+pip install wazuh-mcp-server          # or: uv tool install wazuh-mcp-server
+set -a; . ./.env; set +a              # the server reads the environment, not .env
+wazuh-mcp-server
+```
+
+Or run it once without installing: `uvx wazuh-mcp-server`. Extras: `wazuh-mcp-server[redis,gcf]`.
 
 ### Running from source
 
@@ -296,38 +318,38 @@ src/wazuh_mcp_server/
 
 | Document | Contents |
 |----------|----------|
-| [Configuration Guide](docs/configuration.md) | Every environment variable, auth modes, RBAC |
-| [Claude Integration](docs/CLAUDE_INTEGRATION.md) | Connecting Claude custom connectors |
-| [Local LLM Guide](docs/LOCAL_LLM.md) | vLLM, Open WebUI, Ollama, LiteLLM, tool-selection eval |
-| [Multi-Cluster](docs/MULTI_CLUSTER.md) | Named clusters and Cross-Cluster Search |
-| [Operations](docs/OPERATIONS.md) | Deployment, monitoring, maintenance |
-| [Advanced Features](docs/ADVANCED_FEATURES.md) | Multi-instance deployment, compact output |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | Common problems and fixes |
-| [API Reference](docs/api/) | Per-tool parameters |
-| [Security Hardening](docs/security/) | Hardening guidance |
-| [MCP Compliance](MCP_COMPLIANCE_VERIFICATION.md) | Protocol conformance notes |
-| [Wazuh Compatibility](WAZUH_COMPATIBILITY.md) | Supported Wazuh versions, differences between them, endpoints and permissions |
-| [Upgrading](UPGRADING.md) · [Changelog](CHANGELOG.md) · [Security Policy](SECURITY.md) | Release notes and policies |
+| [Configuration Guide](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/configuration.md) | Every environment variable, auth modes, RBAC |
+| [Claude Integration](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/CLAUDE_INTEGRATION.md) | Connecting Claude custom connectors |
+| [Local LLM Guide](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/LOCAL_LLM.md) | vLLM, Open WebUI, Ollama, LiteLLM, tool-selection eval |
+| [Multi-Cluster](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/MULTI_CLUSTER.md) | Named clusters and Cross-Cluster Search |
+| [Operations](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/OPERATIONS.md) | Deployment, monitoring, maintenance |
+| [Advanced Features](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/ADVANCED_FEATURES.md) | Multi-instance deployment, compact output |
+| [Troubleshooting](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/TROUBLESHOOTING.md) | Common problems and fixes |
+| [API Reference](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/api/) | Per-tool parameters |
+| [Security Hardening](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/security/) | Hardening guidance |
+| [MCP Compliance](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/MCP_COMPLIANCE_VERIFICATION.md) | Protocol conformance notes |
+| [Wazuh Compatibility](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/WAZUH_COMPATIBILITY.md) | Supported Wazuh versions, differences between them, endpoints and permissions |
+| [Upgrading](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md) · [Changelog](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/CHANGELOG.md) · [Security Policy](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/SECURITY.md) | Release notes and policies |
 
-Related project: [Wazuh Autopilot](https://github.com/gensecaihq/Wazuh-Autopilot) builds automated SOC workflows on top of this server.
+Related project: [Wazuh Autopilot](https://github.com/alokemajumder/Wazuh-Autopilot) builds automated SOC workflows on top of this server.
 
 ---
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Bugs, feature requests and questions go to [Issues](https://github.com/gensecaihq/Wazuh-MCP-Server/issues), and security reports to a private [security advisory](https://github.com/gensecaihq/Wazuh-MCP-Server/security/advisories/new).
+See [CONTRIBUTING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/CONTRIBUTING.md). Bugs, feature requests and questions go to [Issues](https://github.com/alokemajumder/Wazuh-MCP-Server/issues), and security reports to a private [security advisory](https://github.com/alokemajumder/Wazuh-MCP-Server/security/advisories/new).
 
 ---
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/LICENSE)
 
 ---
 
 ## Acknowledgments
 
-Thanks to everyone who has contributed code, reviews, bug reports and design feedback. See also [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
+Thanks to everyone who has contributed code, reviews, bug reports and design feedback. See also [ACKNOWLEDGMENTS.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/ACKNOWLEDGMENTS.md).
 
 **Code and pull requests**
 
@@ -426,6 +448,8 @@ Thanks to everyone who has contributed code, reviews, bug reports and design fee
 **Legend:** 💻 Code · 🐛 Issues · 🔀 Pull Requests · 💬 Discussions
 <!-- CONTRIBUTORS-END -->
 
-> Auto-updated by [GitHub Actions](.github/workflows/update-contributors.yml)
+> Auto-updated by [GitHub Actions](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/.github/workflows/update-contributors.yml)
 
 </details>
+
+<!-- mcp-name: io.github.alokemajumder/wazuh-mcp-server -->

@@ -1,5 +1,32 @@
 # Upgrading
 
+## Upgrading to the next release (unreleased)
+
+No configuration changes are required. `prompts/list` returns five more prompts and `resources/list` one more resource (`wazuh://guide/analysis-rules`, `text/markdown`); the existing ones are unchanged. Vulnerability intelligence is new and off unless `WAZUH_VULN_INTEL=true`; with it off, vulnerability results are unchanged ([configuration](docs/configuration.md#optional-integrations)). The `vulnerabilities` toolset gains `get_vulnerability_priorities`, so a `WAZUH_TOOLSETS=vulnerabilities` deployment lists one more tool; hide it with `WAZUH_DISABLED_TOOLS=get_vulnerability_priorities` if needed. The `vulnerabilities` toolset gains `check_vulnerability_pipeline`, so a `WAZUH_TOOLSETS=vulnerabilities` deployment lists one more tool; it needs no permission the read tools did not already use. The `system` toolset gains `check_index_schema`. An empty Indexer search may now make one `_field_caps` request, and when a field is missing from an index one `_mapping` request for its dynamic templates (each at most once per index pattern every 10 minutes). `read` covers the first; the second needs `indices:admin/mappings/get` and is skipped without it. The `analysis` toolset gains `get_entity_timeline`. The `analysis` toolset gains `get_attack_chains`; its optional `WAZUH_ATTACK_TACTIC_WEIGHTS` and `WAZUH_ATTACK_PROGRESSION_WEIGHT` fail startup when set to an invalid value. The new `lookup_threat_intel` stays unlisted unless you set `WAZUH_THREAT_INTEL=true`; once it is on, a listed provider without its API key, or an invalid `WAZUH_THREAT_INTEL_*` value, fails startup. A result that is missing parts now ends with a `[Result completeness: PARTIAL]` notice ([output handling](docs/api/README.md#output-handling)); a result without it is unchanged. Scripts that parse tool output should know about these value changes, each made so that missing data no longer looks like a real answer:
+
+| Tool | Field | Before | Now |
+|------|-------|--------|-----|
+| `wazuh_check_agent_isolation` (4.x) | `isolation_confirmed` when the alert search could not run | `false` | `null` |
+| `wazuh_check_user_status` (4.x) | `likely_disabled` when the alert search could not run | `false` | `null` |
+| `get_agent_configuration` | `group_configuration` when the group read fails | `[]` | `null`, with `group_configuration_error` |
+| `generate_security_report` | `sections.top_threats` when its query fails | `[]` | `{"error": "..."}` |
+| `generate_security_report` | `sections.compliance_summary.scores[].avg_score` for an agent with no SCA results | `0` | `null` |
+| `generate_security_report` | `sections.agents.total` with more than 500 agents | `500` | the API's total, with `status_counted_for` |
+| `perform_risk_assessment` | `factors_not_assessed` | absent | list of factors left out of the score |
+| `get_iso27001_alerts` | failed alert query | success result `{"error": ...}` | `isError` result |
+| `get_iso27001_alerts` | `total_alerts_matching` | absent | true match count |
+| every tool | over-size marker | `[Truncated: the result exceeded N characters. ...]` | `[Truncated]` plus the completeness notice |
+
+## Upgrading to 5.2.3
+
+The repository moved to [alokemajumder/Wazuh-MCP-Server](https://github.com/alokemajumder/Wazuh-MCP-Server), and release images moved with it:
+
+```
+ghcr.io/alokemajumder/wazuh-mcp-server
+```
+
+`ghcr.io/gensecaihq/wazuh-mcp-server` stays available but stops at 5.2.2. Change the image name in your compose file, Kubernetes manifest or `docker run` command. Nothing else changes: configuration, ports and data are the same. GitHub redirects the old repository URL, so existing clones keep working; `git remote set-url origin https://github.com/alokemajumder/Wazuh-MCP-Server.git` updates them.
+
 ## Upgrading to 5.2.0
 
 Adds Wazuh 5.0.0 support; 4.8.0 – 4.14.11 still work. A new read tool, `get_agent_packages` (agents toolset), brings the catalogue to 56 tools. No configuration changes are required: the server reads the Wazuh version from the Manager.

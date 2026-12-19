@@ -14,11 +14,13 @@ import asyncio
 import json
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
+import time
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple, Union
 
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from wazuh_mcp_server import completeness
 from wazuh_mcp_server.api import wcs
 from wazuh_mcp_server.config import tls_verify
 
@@ -26,6 +28,117 @@ logger = logging.getLogger(__name__)
 
 # Index patterns for Wazuh 4.x
 ALERTS_INDEX = "wazuh-alerts-*"
+
+# Mapped fields of an index pattern change only when Wazuh is upgraded or a template is edited
+FIELD_CAPS_TTL_SECONDS = 600
+# Query clauses whose keys are field names ({"term": {"agent.id": "001"}}). Aggregations use the
+# same names with a "field" member instead ({"terms": {"field": "agent.id"}}).
+_FIELD_CLAUSES = frozenset(
+    {"term", "terms", "range", "prefix", "wildcard", "regexp", "fuzzy", "match", "match_phrase", "match_phrase_prefix"}
+)
+_CLAUSE_OPTIONS = frozenset({"boost", "_name", "case_insensitive", "minimum_should_match"})
+
+
+def query_fields(body: Any) -> Set[str]:
+    """Document fields a search body filters or aggregates on (not _meta fields or patterns)."""
+    found: Set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            if key in _FIELD_CLAUSES and isinstance(value, dict):
+                if isinstance(value.get("field"), str):
+                    found.add(value["field"])  # an aggregation
+                else:
+                    found.update(k for k in value if k not in _CLAUSE_OPTIONS)
+                walk(value)
+            elif key == "field" and isinstance(value, str):
+                found.add(value)
+            elif key in ("simple_query_string", "query_string", "multi_match") and isinstance(value, dict):
+                found.update(f for f in value.get("fields") or [] if isinstance(f, str))
+            else:
+                walk(value)
+
+    walk(body)
+    return {f for f in found if f and not f.startswith("_") and "*" not in f and "^" not in f}
+
+
+def _simple_match(pattern: str, value: str) -> bool:
+    """OpenSearch's simple wildcard match (only * is special), as dynamic templates use it."""
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), value) is not None
+
+
+def _as_patterns(value: Any) -> List[str]:
+    if isinstance(value, str):
+        return [value]
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def template_covers(templates: List[Dict[str, Any]], field: str) -> bool:
+    """Whether a dynamic template of an index maps `field` by its path or name when it first arrives.
+
+    Templates that select only by JSON type (4.x's string_as_keyword) are not counted: they say
+    nothing about which fields the index is meant to have.
+    """
+    leaf = field.rsplit(".", 1)[-1]
+    for template in templates:
+        paths, names = _as_patterns(template.get("path_match")), _as_patterns(template.get("match"))
+        if not (any(_simple_match(p, field) for p in paths) or any(_simple_match(n, leaf) for n in names)):
+            continue
+        if any(_simple_match(p, field) for p in _as_patterns(template.get("path_unmatch"))):
+            continue
+        if any(_simple_match(n, leaf) for n in _as_patterns(template.get("unmatch"))):
+            continue
+        return True
+    return False
+
+
+def classify_field(
+    name: str,
+    indices: List[str],
+    caps: Dict[str, Any],
+    templates: Optional[Dict[str, List[Dict[str, Any]]]],
+    assume_templated: bool,
+) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """(mapped types, indices without the field, those of them no dynamic template would map it in).
+
+    An index whose dynamic templates map the field when a document first carries it (every
+    Wazuh 5.x index) only means no document has had the field yet: searches are still right.
+    `templates` is None when the mappings could not be read; `assume_templated` decides then.
+    """
+    types = caps.get(name) or {}
+    mapped = {t: c for t, c in types.items() if t != "unmapped"}
+    missing = list((types.get("unmapped") or {}).get("indices") or []) if mapped else list(indices)
+    if templates is None:
+        uncovered = [] if assume_templated else missing
+    else:
+        uncovered = [i for i in missing if not template_covers(templates.get(i) or [], name)]
+    return mapped, missing, uncovered
+
+
+def _result_is_empty(data: Any) -> bool:
+    """True when a search matched nothing, or one of its top-level aggregations came back empty."""
+    if not isinstance(data, dict):
+        return False
+    total = (data.get("hits") or {}).get("total")
+    total = total.get("value") if isinstance(total, dict) else total
+    if total == 0:
+        return True
+    for agg in (data.get("aggregations") or {}).values():
+        if not isinstance(agg, dict):
+            continue
+        if "buckets" in agg and not agg["buckets"]:
+            return True
+        if "buckets" not in agg and "value" in agg and agg["value"] in (0, None):
+            return True
+    return False
+
+
 VULNERABILITY_INDEX = "wazuh-states-vulnerabilities-*"
 
 
@@ -88,6 +201,10 @@ class WazuhIndexerClient:
         self.api_major_version: Optional[int] = None
         self._version_resolver: Optional[Callable[[], Awaitable[Optional[int]]]] = None
         self._layout_major: Optional[int] = None  # from the indices, while the Manager can't say
+        # index pattern -> (fetched at, indices, {field: capabilities}) from _field_caps
+        self._field_caps_cache: Dict[str, Tuple[float, List[str], Dict[str, Any]]] = {}
+        # index pattern -> (fetched at, {index: dynamic templates} or None when unreadable)
+        self._templates_cache: Dict[str, Tuple[float, Optional[Dict[str, List[Dict[str, Any]]]]]] = {}
 
     def set_version_resolver(self, resolver: Callable[[], Awaitable[Optional[int]]]) -> None:
         """Install the coroutine that returns the Wazuh major version before each query."""
@@ -155,6 +272,154 @@ class WazuhIndexerClient:
         if lowered.startswith("https://"):
             return "https"
         return None
+
+    @staticmethod
+    def _note_partial(index: str, data: Any) -> Any:
+        """Record a search the Indexer answered only in part, and return the response unchanged.
+
+        OpenSearch answers HTTP 200 when some shards failed or the search hit its timeout, with
+        the hits and aggregations of the shards that did answer. Counts from such a response are
+        lower bounds, so the tool result says so instead of presenting them as the whole index.
+        """
+        if not isinstance(data, dict):
+            return data
+        shards = data.get("_shards") or {}
+        failed = shards.get("failed") or 0
+        if isinstance(failed, int) and failed > 0:
+            reason = ""
+            failures = shards.get("failures") or []
+            if failures and isinstance(failures[0], dict):
+                cause = failures[0].get("reason") or {}
+                if isinstance(cause, dict):
+                    reason = cause.get("reason") or cause.get("type") or ""
+                else:
+                    reason = str(cause)
+            completeness.record(
+                f"Indexer {index}",
+                f"{failed} of {shards.get('total', '?')} shards failed"
+                + (f" ({reason})" if reason else "")
+                + "; counts and results cover only the shards that answered",
+            )
+        if data.get("timed_out") is True:
+            completeness.record(
+                f"Indexer {index}", "the search timed out; results cover only what was collected in time"
+            )
+        return data
+
+    async def field_caps(self, index: str, fields: Set[str]) -> Optional[Tuple[List[str], Dict[str, Any]]]:
+        """The indices matching `index` and the capabilities of `fields` in them, cached.
+
+        Returns None when the Indexer does not answer the request (old version, no permission).
+        A field missing from every index has no entry or only an "unmapped" one.
+        """
+        now = time.monotonic()
+        cached = self._field_caps_cache.get(index)
+        if cached and now - cached[0] < FIELD_CAPS_TTL_SECONDS and fields <= set(cached[2]):
+            return cached[1], cached[2]
+        wanted = set(fields) | (set(cached[2]) if cached and now - cached[0] < FIELD_CAPS_TTL_SECONDS else set())
+        await self._ensure_initialized()
+        response = await self.client.get(
+            f"{self.base_url}/{self._qualified(index)}/_field_caps",
+            params={
+                # An empty list is a 400; _id still lists the matching indices
+                "fields": ",".join(sorted(wanted)) or "_id",
+                "include_unmapped": "true",
+                "ignore_unavailable": "true",
+                "allow_no_indices": "true",
+            },
+        )
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("indices"), list):
+            return None
+        caps = data.get("fields") or {}
+        # Fields the Indexer did not list at all are unmapped everywhere; remember them as such
+        caps = {f: caps.get(f) or {} for f in wanted}
+        self._field_caps_cache[index] = (now, list(data["indices"]), caps)
+        return list(data["indices"]), caps
+
+    async def dynamic_templates(self, index: str) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+        """The dynamic templates of each index matching `index`, cached; None if unreadable.
+
+        Reading mappings needs indices:admin/mappings/get, which the built-in readall role lacks.
+        """
+        now = time.monotonic()
+        cached = self._templates_cache.get(index)
+        if cached and now - cached[0] < FIELD_CAPS_TTL_SECONDS:
+            return cached[1]
+        await self._ensure_initialized()
+        result: Optional[Dict[str, List[Dict[str, Any]]]] = None
+        try:
+            response = await self.client.get(
+                f"{self.base_url}/{self._qualified(index)}/_mapping",
+                params={
+                    "filter_path": "*.mappings.dynamic_templates",
+                    "ignore_unavailable": "true",
+                    "allow_no_indices": "true",
+                },
+            )
+            if response.status_code == 200 and isinstance(response.json(), dict):
+                result = {}
+                for name, body in response.json().items():
+                    entries = ((body or {}).get("mappings") or {}).get("dynamic_templates") or []
+                    result[name] = [next(iter(e.values())) for e in entries if isinstance(e, dict) and len(e) == 1]
+        except (httpx.HTTPError, ValueError):
+            result = None
+        self._templates_cache[index] = (now, result)
+        return result
+
+    @staticmethod
+    def unmapped_problems(
+        fields: Set[str],
+        indices: List[str],
+        caps: Dict[str, Any],
+        templates: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        assume_templated: bool = False,
+    ) -> List[str]:
+        """Plain-language problems for fields that indices lack and will not map when data arrives."""
+        problems = []
+        for name in sorted(fields):
+            mapped, _, uncovered = classify_field(name, indices, caps, templates, assume_templated)
+            if not uncovered:
+                continue
+            if not mapped and len(uncovered) == len(indices):
+                problems.append(
+                    f"field {name} is not mapped in any of the {len(indices)} matching indices, so a filter or "
+                    "aggregation on it matches nothing"
+                )
+            else:
+                problems.append(
+                    f"field {name} is missing from {len(uncovered)} of the {len(indices)} matching indices, which "
+                    "cannot match a filter on it"
+                )
+        return problems
+
+    async def _note_unmapped(self, index: str, body: Dict[str, Any], data: Any) -> None:
+        """When a search came back empty, say so if that is because a field it uses is not mapped.
+
+        OpenSearch answers a term query or an aggregation on a field the index does not have with
+        zero hits or no buckets, not an error, which reads as "nothing found". Never raises.
+        """
+        try:
+            if not _result_is_empty(data):
+                return
+            fields = query_fields(body)
+            answer = await self.field_caps(index, fields)
+            if answer is None:
+                return
+            indices, caps = answer
+            if not indices:
+                completeness.record(f"Indexer {index}", "no index matches this pattern, so there was nothing to search")
+                return
+            v5 = await self._is_v5()
+            if not self.unmapped_problems(fields, indices, caps, None, assume_templated=False):
+                return  # every field is mapped wherever it is needed
+            templates = await self.dynamic_templates(index)
+            for problem in self.unmapped_problems(fields, indices, caps, templates, assume_templated=v5):
+                completeness.record(f"Indexer {index}", problem)
+        except Exception as e:  # a diagnostic must not fail the search it explains
+            logger.debug(f"Field mapping check on {index} skipped: {e}")
 
     @staticmethod
     def _total_hits(hits: Dict[str, Any], default: int = 0) -> int:
@@ -274,9 +539,11 @@ class WazuhIndexerClient:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
             response.raise_for_status()
             try:
-                return response.json()
+                data = response.json()
             except (json.JSONDecodeError, ValueError):
                 raise ValueError(f"Invalid JSON response from Wazuh Indexer: {index}")
+            await self._note_unmapped(index, body, data)
+            return self._note_partial(index, data)
 
         except httpx.HTTPStatusError as e:
             logger.error(f"Indexer search failed: {e.response.status_code} - {e.response.text}")
@@ -309,9 +576,11 @@ class WazuhIndexerClient:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
             response.raise_for_status()
             try:
-                return response.json()
+                data = response.json()
             except (json.JSONDecodeError, ValueError):
                 raise ValueError(f"Invalid JSON response from Wazuh Indexer: {index}")
+            await self._note_unmapped(index, body, data)
+            return self._note_partial(index, data)
         except httpx.HTTPStatusError as e:
             logger.error(f"Indexer aggregation failed: {e.response.status_code} - {e.response.text}")
             if e.response.status_code >= 500:
@@ -714,6 +983,136 @@ class WazuhIndexerClient:
             )
         return result
 
+    async def vulnerability_cve_groups(
+        self,
+        agent_id: Optional[str] = None,
+        page_size: int = 1000,
+        max_groups: int = 50_000,
+    ) -> Dict[str, Any]:
+        """Every distinct CVE in the vulnerability state index, with its affected agents.
+
+        Pages through a composite aggregation, so no CVE is left out the way a terms
+        aggregation's top-N leaves them out. Stops at max_groups and says so in the result
+        and the completeness notice. Agent counts are cardinality estimates (exact below 1000).
+        """
+        v5 = await self._is_v5()
+        agent_id_field = wcs.AGENT_ID if v5 else "agent.id"
+        agent_name_field = wcs.AGENT_NAME if v5 else "agent.name"
+        index = wcs.VULNERABILITY_INDEX if v5 else VULNERABILITY_INDEX
+        query = self._vulnerability_query(agent_id=agent_id, v5=v5)
+        groups: List[Dict[str, Any]] = []
+        total_findings: Optional[int] = None
+        after_key: Optional[Dict[str, Any]] = None
+        truncated = False
+        while True:
+            composite: Dict[str, Any] = {
+                "size": page_size,
+                "sources": [{"cve": {"terms": {"field": "vulnerability.id"}}}],
+            }
+            if after_key:
+                composite["after"] = after_key
+            body = {
+                "size": 0,
+                "track_total_hits": True,
+                "query": query,
+                "aggs": {
+                    "cves": {
+                        "composite": composite,
+                        "aggs": {
+                            "agents": {"cardinality": {"field": agent_id_field, "precision_threshold": 1000}},
+                            "agent_names": {"terms": {"field": agent_name_field, "size": 5}},
+                            "packages": {"terms": {"field": "package.name", "size": 3}},
+                            "severity": {"terms": {"field": "vulnerability.severity", "size": 1}},
+                            "max_score": {"max": {"field": "vulnerability.score.base"}},
+                        },
+                    }
+                },
+            }
+            resp = await self._aggregate(index, body)
+            if total_findings is None:
+                total_findings = self._total_hits(resp.get("hits", {}))
+            agg = (resp.get("aggregations") or {}).get("cves") or {}
+            buckets = agg.get("buckets") or []
+            for b in buckets:
+                score = (b.get("max_score") or {}).get("value")
+                groups.append(
+                    {
+                        "cve": (b.get("key") or {}).get("cve"),
+                        "findings": b.get("doc_count", 0),
+                        "affected_agents": (b.get("agents") or {}).get("value", 0),
+                        "agents": [x.get("key") for x in (b.get("agent_names") or {}).get("buckets", [])],
+                        "packages": [x.get("key") for x in (b.get("packages") or {}).get("buckets", [])],
+                        "severity": next((x.get("key") for x in (b.get("severity") or {}).get("buckets", [])), None),
+                        "max_score": round(score, 1) if score is not None else None,
+                    }
+                )
+            after_key = agg.get("after_key")
+            if not buckets or not after_key or len(buckets) < page_size:
+                break
+            if len(groups) >= max_groups:
+                truncated = True
+                completeness.record(
+                    f"Indexer {index}",
+                    f"stopped after {len(groups)} distinct CVEs (the limit); the rest were not ranked",
+                )
+                break
+        return {"total_findings": total_findings or 0, "groups": groups, "truncated": truncated}
+
+    async def _agent_counts(
+        self, index: str, agent_field: str, extra_aggs: Optional[Dict[str, Any]] = None, size: int = 10000
+    ) -> Dict[str, Any]:
+        """Documents per agent in `index`, with whether the index exists at all.
+
+        A missing index is an answer here, not an error: on 5.x the alias answers 404, on 4.x a
+        wildcard matching nothing answers with zero shards. Both are reported as index_found False.
+        """
+        await self._ensure_initialized()
+        body: Dict[str, Any] = {
+            "size": 0,
+            "track_total_hits": True,
+            "aggs": {"agents": {"terms": {"field": agent_field, "size": size}}, **(extra_aggs or {})},
+        }
+        url = f"{self.base_url}/{self._qualified(index)}/_search"
+        response = await self.client.post(
+            url,
+            params={"ignore_unavailable": "true", "allow_no_indices": "true"},
+            json=body,
+            headers={"Content-Type": "application/json"},
+        )
+        if response.status_code == 404:
+            return {"index_found": False, "total": 0, "agents": {}, "agents_truncated": False, "aggregations": {}}
+        if response.status_code >= 400:
+            raise ValueError(f"Indexer query on {index} failed: HTTP {response.status_code}")
+        data = self._note_partial(index, response.json())
+        aggs = data.get("aggregations") or {}
+        agents = aggs.get("agents") or {}
+        return {
+            "index_found": ((data.get("_shards") or {}).get("total") or 0) > 0,
+            "total": self._total_hits(data.get("hits", {})),
+            "agents": {str(b.get("key")): b.get("doc_count", 0) for b in agents.get("buckets", [])},
+            "agents_truncated": (agents.get("sum_other_doc_count") or 0) > 0,
+            "aggregations": aggs,
+        }
+
+    async def vulnerability_findings_by_agent(self) -> Dict[str, Any]:
+        """Open findings per agent in the vulnerability state index, and the newest detection time."""
+        v5 = await self._is_v5()
+        index = wcs.VULNERABILITY_INDEX if v5 else VULNERABILITY_INDEX
+        result = await self._agent_counts(
+            index,
+            wcs.AGENT_ID if v5 else "agent.id",
+            {"newest": {"max": {"field": "vulnerability.detected_at"}}},
+        )
+        newest = (result.pop("aggregations").get("newest") or {}).get("value_as_string")
+        return {**result, "index": index, "newest_detection": newest}
+
+    async def package_inventory_by_agent(self) -> Dict[str, Any]:
+        """Package inventory documents per agent (5.x, wazuh-states-inventory-packages)."""
+        index = wcs.INVENTORY_INDEX["packages"]
+        result = await self._agent_counts(index, wcs.AGENT_ID)
+        result.pop("aggregations", None)
+        return {**result, "index": index}
+
     async def get_vulnerabilities(
         self,
         agent_id: Optional[str] = None,
@@ -847,7 +1246,9 @@ class WazuhIndexerClient:
         try:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
             response.raise_for_status()
-            return response.json()
+            data = response.json()
+            await self._note_unmapped(index, body, data)
+            return self._note_partial(index, data)
         except httpx.HTTPStatusError as e:
             logger.error(f"Vulnerability summary query failed: {e.response.status_code}")
             if e.response.status_code >= 500:

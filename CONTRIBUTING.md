@@ -204,15 +204,15 @@ Versions follow [Semantic Versioning](https://semver.org/). The current release 
 
 On a `v*.*.*` tag:
 
-- `release.yml` checks that the tag matches both package versions, runs the tests, builds and checks the Python package, and creates a GitHub release. Publishing to PyPI runs only when the repository variable `PUBLISH_PYPI` is `true`.
-- `docker-publish.yml` builds the image, scans it with Trivy, and pushes `linux/amd64` and `linux/arm64` images to `ghcr.io/gensecaihq/wazuh-mcp-server` tagged `X.Y.Z`, `X.Y` and `vX.Y.Z`. Pushes to `main` publish `latest` and `sha-<commit>`.
+- `release.yml` checks that the tag matches both package versions, runs the tests, builds and checks the Python package, and creates a GitHub release. Publishing to PyPI runs only when the repository variable `PUBLISH_PYPI` is `true`. It uses PyPI trusted publishing from the `pypi` environment: only `v*` tags can deploy to it, and the job waits until a maintainer approves it in the Actions run (Review deployments). `docker-publish.yml` also lists each release in the MCP Registry.
+- `docker-publish.yml` builds the image, scans it with Trivy, and pushes `linux/amd64` and `linux/arm64` images to `ghcr.io/alokemajumder/wazuh-mcp-server` tagged `X.Y.Z`, `X.Y` and `vX.Y.Z`. Pushes to `main` publish `latest` and `sha-<commit>`.
 
 `release.yml` can also be started manually from the Actions tab (workflow dispatch).
 
 ## Getting help
 
-- Bugs and feature requests: [GitHub Issues](https://github.com/gensecaihq/Wazuh-MCP-Server/issues), using the bug report or feature request template.
-- Questions: [GitHub Issues](https://github.com/gensecaihq/Wazuh-MCP-Server/issues).
+- Bugs and feature requests: [GitHub Issues](https://github.com/alokemajumder/Wazuh-MCP-Server/issues), using the bug report or feature request template.
+- Questions: [GitHub Issues](https://github.com/alokemajumder/Wazuh-MCP-Server/issues).
 - Security vulnerabilities: report privately as described in [SECURITY.md](SECURITY.md); do not open a public issue.
 - Setup problems: check [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) first.
 

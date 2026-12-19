@@ -79,6 +79,8 @@ class TestToolsetMapping:
         assert ServerConfig.from_env().ENABLED_TOOLS == {
             "get_wazuh_vulnerabilities",
             "get_wazuh_critical_vulnerabilities",
+            "get_vulnerability_priorities",
+            "check_vulnerability_pipeline",
         }
 
 

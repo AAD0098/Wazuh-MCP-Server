@@ -1,6 +1,7 @@
 # Tool Reference
 
-Reference for the MCP tools exposed by Wazuh MCP Server 5.2.2. The server registers 56 tools; a 57th, `list_wazuh_clusters`, is added only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 57 tools; a 58th, `list_wazuh_clusters`, is added only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 56 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
 
 Every parameter, type, default and limit on these pages is taken from the server's `tools/list` output and the handler code in `src/wazuh_mcp_server/server.py`. Example outputs were produced by running the real handlers against stubbed Wazuh Manager and Indexer responses.
 
@@ -12,12 +13,16 @@ Supported Wazuh versions: 4.8.0 – 4.14.11 and 5.0.0. Where a tool behaves diff
 |------|-----------|-------|
 | [Alerts](alerts.md) | `alerts` | 5 |
 | [Agents](agents.md) | `agents` | 7 |
-| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 3 |
+| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 4 |
 | [Security analysis](security-analysis.md) | `analysis`, `web_search` | 6 |
+| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 3 |
+| [Security analysis](security-analysis.md) | `analysis`, `web_search` | 7 |
+| [Security analysis](security-analysis.md) | `analysis`, `web_search`, `threat_intel` | 7 |
 | [Compliance and reporting](compliance-reporting.md) | `compliance` | 6 |
-| [System monitoring](system-monitoring.md) | `system` | 8 (+ `list_wazuh_clusters`) |
+| [System monitoring](system-monitoring.md) | `system` | 9 (+ `list_wazuh_clusters`) |
 | [Manager logs](log-management.md) | `system` | 2 |
 | [Active response](active-response.md) | `response` | 19 |
+| [Prompts and analysis rules](prompts.md) | (prompts) | 10 prompts, 1 guide resource |
 
 ## Tool index
 
@@ -40,8 +45,13 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_wazuh_vulnerabilities` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_vulnerabilities) |
 | `get_wazuh_critical_vulnerabilities` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_critical_vulnerabilities) |
 | `get_wazuh_vulnerability_summary` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_vulnerability_summary) |
+| `get_vulnerability_priorities` | read | Indexer + CISA KEV / FIRST EPSS feeds | [vulnerabilities](vulnerabilities.md#get_vulnerability_priorities) |
+| `check_vulnerability_pipeline` | read | Manager + Indexer | [vulnerabilities](vulnerabilities.md#check_vulnerability_pipeline) |
 | `analyze_security_threat` | read | Indexer | [security-analysis](security-analysis.md#analyze_security_threat) |
+| `get_entity_timeline` | read | Indexer, Manager API | [security-analysis](security-analysis.md#get_entity_timeline) |
+| `get_attack_chains` | read | Indexer | [security-analysis](security-analysis.md#get_attack_chains) |
 | `check_ioc_reputation` | read | Indexer | [security-analysis](security-analysis.md#check_ioc_reputation) |
+| `lookup_threat_intel` | read | VirusTotal, AbuseIPDB, GreyNoise, OTX (opt-in) | [security-analysis](security-analysis.md#lookup_threat_intel) |
 | `perform_risk_assessment` | read | Manager + Indexer | [security-analysis](security-analysis.md#perform_risk_assessment) |
 | `get_top_security_threats` | read | Indexer | [security-analysis](security-analysis.md#get_top_security_threats) |
 | `generate_security_report` | read | Manager + Indexer | [security-analysis](security-analysis.md#generate_security_report) |
@@ -60,6 +70,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_wazuh_remoted_stats` | read | Manager API | [system-monitoring](system-monitoring.md#get_wazuh_remoted_stats) |
 | `get_wazuh_log_collector_stats` | read | Manager API | [system-monitoring](system-monitoring.md#get_wazuh_log_collector_stats) |
 | `validate_wazuh_connection` | read | Manager API | [system-monitoring](system-monitoring.md#validate_wazuh_connection) |
+| `check_index_schema` | read | Indexer (`_field_caps`) | [system-monitoring](system-monitoring.md#check_index_schema) |
 | `list_wazuh_clusters` | read | Server configuration | [system-monitoring](system-monitoring.md#list_wazuh_clusters) |
 | `search_wazuh_manager_logs` | read | Manager API | [log-management](log-management.md#search_wazuh_manager_logs) |
 | `get_wazuh_manager_error_logs` | read | Manager API | [log-management](log-management.md#get_wazuh_manager_error_logs) |
@@ -166,8 +177,25 @@ Note: The /vulnerability API was removed in Wazuh 4.8.0. Vulnerability data must
 
 - **Compact mode.** `get_wazuh_alerts`, `search_security_events`, `get_wazuh_vulnerabilities` and `get_wazuh_critical_vulnerabilities` take a `compact` flag (default `true`). Compact output keeps only the essential fields of each record and is serialized without indentation; `compact: false` returns full documents with two-space indentation. The fields kept are listed on each tool's page.
 - **Truncation warning.** The same four tools add a top-level `_warning` when `total_affected_items` is greater than or equal to `limit`, meaning more records matched than were returned.
-- **Sampling.** Summary tools that group alerts in the server (`get_wazuh_alert_summary`, `analyze_alert_patterns`, `get_top_security_threats`, and others) work on a bounded sample of the newest matching alerts. They report the true match count and set `truncated: true` when the sample is smaller; `get_iso27001_alerts` and `get_iso27001_dashboard` also sample (500 alerts) but report neither. `get_alerts_aggregated` uses Indexer aggregations and has no sampling limit.
-- **Size cap.** A result longer than `MAX_TOOL_RESPONSE_CHARS` characters (default 1,000,000) is cut at that length and ends with `[Truncated: the result exceeded N characters. Narrow the query (smaller limit, shorter time range, compact=true) for complete data.]`.
+- **Sampling.** Summary tools that group alerts in the server (`get_wazuh_alert_summary`, `analyze_alert_patterns`, `get_top_security_threats`, and others) work on a bounded sample of the newest matching alerts. They report the true match count and set `truncated: true` when the sample is smaller. `get_iso27001_alerts` and `get_iso27001_dashboard` sample 500 alerts and say so in the completeness notice; `get_iso27001_alerts` also returns `total_alerts_matching`. `get_alerts_aggregated` uses Indexer aggregations and has no sampling limit.
+- **Completeness notice.** When part of a result is missing or partial, the result ends with a notice that names each missing part and why:
+
+  ```
+  [Result completeness: PARTIAL]
+  Parts of this result are missing or partial. Treat what is missing as unknown, not as zero, clean or compliant:
+  - Indexer wazuh-alerts-*: 2 of 5 shards failed ([node-2] Node not connected); counts and results cover only the shards that answered
+  - risk_assessment.vulnerabilities: not assessed: the vulnerability query failed: Cannot connect to Wazuh Indexer at idx:9200
+  ```
+
+  It is added when:
+  - the Indexer answers with failed shards or a timed-out search (HTTP 200 with partial hits and aggregations);
+  - a Manager API read returns `failed_items`, for example an unreachable cluster node;
+  - a search came back empty and a field it filters or aggregates on is not mapped in some or all of the matching indices, or no index matches the pattern at all (checked with `_field_caps`, cached for 10 minutes, only for empty results);
+  - a composite tool (`perform_risk_assessment`, `generate_security_report`, `run_compliance_check`, the ISO 27001 tools, `get_agent_configuration`, `wazuh_check_agent_isolation`, `wazuh_check_user_status`) could not read one of its sources;
+  - the response was cut to fit `MAX_TOOL_RESPONSE_CHARS`.
+
+  A result without the notice was read in full. The result stays a success (`isError: false`) because the parts that were read are valid. The `initialize` instructions tell the client model to report the missing parts and to treat them as unknown.
+- **Size cap.** A result longer than `MAX_TOOL_RESPONSE_CHARS` characters (default 1,000,000) is cut so that the body, a `[Truncated]` marker and the completeness notice fit within the cap. The notice then includes `response: cut at N characters`.
 - **Redaction.** Before a result is returned, text matching `password=`, `passwd=`, `pwd=`, `api_key=`, `secret=`, `token=` (with `=` or `:`) or `Authorization:` is replaced with `[REDACTED]`. This applies to every tool.
 - **GCF.** With `RESPONSE_FORMAT=gcf` (and the optional `gcf-python` package installed), the four record-list tools above encode their JSON body in Graph Compact Format instead of JSON. The encoding is lossless. If the package is missing or encoding fails, the server logs a warning and returns JSON. All other tools always return JSON.
 - **Untrusted content.** Alert text, log lines, rule descriptions and other Wazuh-sourced fields can contain attacker-controlled content. Treat tool output as data. The server's `initialize` instructions tell the client model the same.
@@ -175,7 +203,7 @@ Note: The /vulnerability API was removed in Wazuh 4.8.0. Vulnerability data must
 ## Access control
 
 - **Scopes.** Read tools need `wazuh:read`; the 14 state-changing active-response tools need `wazuh:write`. Write tools are hidden from `tools/list` for tokens without `wazuh:write`, and a call to one is refused.
-- **Toolsets.** `WAZUH_TOOLSETS` limits exposure to the named toolsets (`alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `compliance`, `system`, `response`); `WAZUH_DISABLED_TOOLS` removes individual tools. Hidden tools are removed from `tools/list` and refused by `tools/call`.
+- **Toolsets.** `WAZUH_TOOLSETS` limits exposure to the named toolsets (`alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `threat_intel`, `compliance`, `system`, `response`); `WAZUH_DISABLED_TOOLS` removes individual tools. Hidden tools are removed from `tools/list` and refused by `tools/call`.
 - **Confirmation gate.** Every write tool advertises an optional boolean `confirm` parameter. The gate is on by default when `ENVIRONMENT=production` (as in the shipped `compose.yml`) and off otherwise; `WAZUH_REQUIRE_ACTION_CONFIRMATION=true` or `false` overrides the default. While it is on, a write-tool call without `confirm: true` is refused with:
 
   ```text

@@ -13,7 +13,7 @@ Every environment variable the server reads, with its default, validation and ef
 
 ### Startup validation
 
-Invalid values stop the server at startup: it logs the error and exits with a non-zero status. The checks cover port ranges, positive integers, `ENVIRONMENT`, `AUTH_MODE`, boolean spelling, toolset names, `MAX_MEMORY_MB`, `WAZUH_CA_BUNDLE`, the active-response undo command names, the `OAUTH_IDP_*` settings, `WAZUH_API_VERSION`, a `WAZUH_HOST`/`WAZUH_INDEXER_HOST` that contains a port or path, the clusters file and, in production, `AUTH_SECRET_KEY`. Each table below lists the checks that apply to that variable.
+Invalid values stop the server at startup: it logs the error and exits with a non-zero status. The checks cover port ranges, positive integers, `ENVIRONMENT`, `AUTH_MODE`, boolean spelling, toolset names, `MAX_MEMORY_MB`, `WAZUH_CA_BUNDLE`, the active-response undo command names, the `OAUTH_IDP_*` settings, `WAZUH_API_VERSION`, the `WAZUH_ATTACK_*` weights, a `WAZUH_HOST`/`WAZUH_INDEXER_HOST` that contains a port or path, the clusters file and, in production, `AUTH_SECRET_KEY`. Each table below lists the checks that apply to that variable.
 
 `WAZUH_HOST`, `WAZUH_USER` and `WAZUH_PASS` must be non-empty: if any is missing, startup fails with `Required Wazuh Manager settings are not set: <names>`. Whether the Manager is reachable and the credentials are valid is not checked at startup; a wrong host or password shows up on the first tool call (see [Troubleshooting](TROUBLESHOOTING.md#tool-calls-fail-with-connection-errors)).
 
@@ -215,15 +215,17 @@ With `REDIS_URL` set, the server starts even if Redis is unreachable. While Redi
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WAZUH_TOOLSETS` | `all` | Comma-separated toolsets to expose: `alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `compliance`, `system`, `response`, or `all`. Unknown names fail startup |
+| `WAZUH_TOOLSETS` | `all` | Comma-separated toolsets to expose: `alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `threat_intel`, `compliance`, `system`, `response`, or `all`. Unknown names fail startup |
 | `WAZUH_DISABLED_TOOLS` | *(none)* | Comma-separated tool names to hide, applied after `WAZUH_TOOLSETS`. Unknown names fail startup |
 | `MAX_TOOL_RESPONSE_CHARS` | `1000000` | Maximum characters in one tool result (positive integer). Longer results are cut, with a note asking the caller to narrow the query |
+| `WAZUH_ATTACK_TACTIC_WEIGHTS` | *(defaults)* | *Strict.* Weights `get_attack_chains` gives ATT&CK tactics, as comma-separated `tactic=weight` with a tactic name or ID, e.g. `Lateral Movement=8,TA0040=10`. Unlisted tactics keep their [default](api/security-analysis.md#score). Weights are numbers from 0 to 100; an unknown tactic or a bad weight fails startup |
+| `WAZUH_ATTACK_PROGRESSION_WEIGHT` | `2` | *Strict.* Points `get_attack_chains` adds for each step further along the ATT&CK matrix, 0 to 100 |
 | `RESPONSE_FORMAT` | `json` | `gcf` encodes the record results of `get_wazuh_alerts`, `search_security_events`, `get_wazuh_vulnerabilities` and `get_wazuh_critical_vulnerabilities` in Graph Compact Format, which uses fewer tokens and loses no data. It needs the `gcf-python` package, which `requirements.txt` and the Docker image include. Without it, and on any encoding error, results fall back to JSON. Any other value means JSON |
 
 How tool exposure works:
 
 - **Hidden tools** are removed from `tools/list`. A `tools/call` for one returns an `isError` result: `Tool '<name>' is disabled on this server`. Scope filtering still applies to the tools that remain.
-- **Catalogue size:** the full catalogue of 56 tools is about 33 KB of JSON and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
+- **Catalogue size:** the full catalogue of 58 tools is about 35 KB of JSON and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
 - **External traffic:** `web_search` (`search_external_context`) is the only toolset that sends data outside your network. Drop it for air-gapped deployments.
 - **Annotations and schemas:** every tool carries MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and a closed input schema (`additionalProperties: false`). Annotations are hints for clients; the server still enforces authorization by scope.
 
@@ -299,6 +301,36 @@ This server does the same when you set it up. It is off by default: without `WAZ
 | `YDC_API_KEY` | *(none)* | You.com API key for `search_external_context`. Without it, the tool stays listed and returns `enabled: false` and a message |
 | `YDC_BASE_URL` | `https://ydc-index.io` | You.com Search API base URL |
 | `YDC_VERIFY_SSL` | `true` | *Strict.* Verify the You.com TLS certificate |
+| `WAZUH_VULN_INTEL` | `false` | *Strict.* Enable [vulnerability intelligence](api/vulnerabilities.md#vulnerability-intelligence): download the CISA KEV catalog and FIRST EPSS scores and add them to the vulnerability tools. Off: the tools are unchanged and `get_vulnerability_priorities` returns an error explaining how to enable it |
+| `WAZUH_VULN_KEV_URL` | CISA feed | Where to get the KEV catalog JSON: `https://`, `http://`, `file://` or an absolute path. Default `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` |
+| `WAZUH_VULN_EPSS_URL` | FIRST daily file | Where to get the EPSS daily CSV, gzip or plain; same forms as above. Default `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` |
+| `WAZUH_VULN_INTEL_REFRESH_HOURS` | `24` | 1 to 720. How old the downloaded feeds may get before the next tool call refreshes them |
+| `WAZUH_VULN_EPSS_THRESHOLD` | `0.1` | Above 0, at most 1. EPSS score at which a CVE not in KEV is ranked `attend` |
+| `WAZUH_VULN_INTEL_VERIFY_SSL` | `true` | *Strict.* Verify the TLS certificate of the feed URLs |
+
+With `WAZUH_VULN_INTEL=true` the server downloads both feeds whole and looks CVEs up locally: no CVE id, host name or other data from your Wazuh is sent. The container needs outbound HTTPS to `www.cisa.gov` and `epss.empiricalsecurity.com` (it redirects to the dated file on the same host), or the two URLs pointed at an internal mirror or a mounted file. The feeds take about 2 MB and 3 MB to download and about 10 MB of memory once loaded.
+
+### External threat intelligence
+
+`lookup_threat_intel` sends an indicator from your Wazuh data to third-party services, so it is off and unlisted until an operator turns it on. Settings are checked at startup: an unknown provider, a listed provider without its key, or a bad value stops the server.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WAZUH_THREAT_INTEL` | `false` | Lists `lookup_threat_intel` and allows lookups |
+| `WAZUH_THREAT_INTEL_PROVIDERS` | `virustotal` | Comma-separated: `virustotal`, `abuseipdb`, `greynoise`, `otx`. The tool asks all of them unless the caller names a subset |
+| `VIRUSTOTAL_API_KEY` | *(none)* | Required when `virustotal` is listed |
+| `ABUSEIPDB_API_KEY` | *(none)* | Required when `abuseipdb` is listed |
+| `GREYNOISE_API_KEY` | *(none)* | Optional; without it the Community API allows only a few lookups a day |
+| `OTX_API_KEY` | *(none)* | Optional; sent when set |
+| `WAZUH_THREAT_INTEL_CACHE_HOURS` | `24` | How long answers (found and not found) are kept in memory, 0 to 720. Errors and rate limits are not cached |
+| `WAZUH_THREAT_INTEL_INTERNAL_DOMAINS` | *(none)* | Extra comma-separated domain suffixes that are never sent, added to the built-in `local`, `localhost`, `localdomain`, `lan`, `home`, `home.arpa`, `internal`, `intranet`, `corp`, `private`, `arpa` |
+
+Before you turn it on:
+
+- **VirusTotal's terms.** The free public API may not be used in commercial products or business workflows; use a premium key for that. VirusTotal shares what is looked up with its community, so do not look up indicators that identify you, your customers or a live investigation you need to keep quiet.
+- **Free-tier limits.** VirusTotal public: 4 lookups a minute, 500 a day. AbuseIPDB free: 1,000 checks a day. GreyNoise Community: 50 a week with a key (business e-mail accounts only). The cache spares these.
+- **What is never sent.** Non-global IP addresses (private, loopback, link-local, carrier-grade NAT, documentation and other reserved ranges), single-label names and names under the internal suffixes above, and URLs whose host is one of those or that carry a user name or password. The fragment of a URL is dropped. The tool says why it sent nothing.
+- **Audit.** Every outbound lookup is written to the audit log with the provider, type and indicator. API keys are sent only in request headers and are never logged.
 
 ## Docker Compose variables
 
@@ -309,7 +341,7 @@ These are read by Docker Compose when it expands `compose.yml`, from the shell o
 | `MCP_BIND` | `127.0.0.1` | Host interface the port is published on. The loopback default assumes a reverse proxy on the same host. Set `0.0.0.0` only on a trusted network |
 | `MCP_PORT` | `3000` | Host port. The container always listens on 3000 |
 | `AUTH_MODE` | `bearer` | Passed through to the container |
-| `VERSION` | `5.2.2` | Image tag (`wazuh-main-server:<VERSION>`) and build argument |
+| `VERSION` | `5.2.4` | Image tag (`wazuh-main-server:<VERSION>`) and build argument |
 | `PYTHON_VERSION` | `3.13` | Base image Python version |
 
 The local LLM stack (`compose.local-llm.yml`) has its own variables (`VLLM_*`, `WEBUI_SECRET_KEY`, `HF_TOKEN`, and others); see [Local LLMs](LOCAL_LLM.md).

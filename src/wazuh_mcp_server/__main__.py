@@ -14,14 +14,15 @@ import uvicorn
 # Add the src directory to Python path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-USAGE = """usage: python -m wazuh_mcp_server [-h | -V]
+USAGE = """usage: wazuh-mcp-server [-h | -V]  (or: python -m wazuh_mcp_server)
 
   -h, --help     Show this help and exit.
   -V, --version  Show the server version and exit.
 
 Starts the Wazuh MCP Server (Streamable HTTP on MCP_HOST:MCP_PORT, default 127.0.0.1:3000).
-All settings come from environment variables; see .env.example and docs/configuration.md.
-From a checkout: set -a; . ./.env; set +a; python -m wazuh_mcp_server
+All settings come from environment variables, not from a .env file: export them, or run
+  set -a; . ./.env; set +a; wazuh-mcp-server
+Reference: https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/configuration.md
 """
 
 
